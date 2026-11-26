@@ -6,8 +6,13 @@ local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- Remote SellAll
-local sellAllRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Shop"):WaitForChild("SellAll")
+-- Remotes
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+local sellAllRemote = remotes:WaitForChild("Shop"):WaitForChild("SellAll")
+local equipLoadoutRemote = remotes:WaitForChild("Inventory"):WaitForChild("EquipLoadout")
+
+-- Daftar Loadout
+local LOADOUTS = { "sizs", "sell", "map", "pury" }
 
 -- State
 local autoSellEnabled = false
@@ -15,14 +20,15 @@ local isMinimized = false
 local sellDelay = 1
 local loopId = 0
 local sellCount = 0
+local activeLoadout = nil
 local connections = {}
 
-local EXPANDED_SIZE = UDim2.new(0, 260, 0, 190)
-local MINIMIZED_SIZE = UDim2.new(0, 260, 0, 38)
+local EXPANDED_SIZE = UDim2.new(0, 276, 0, 238)
+local MINIMIZED_SIZE = UDim2.new(0, 276, 0, 38)
 local TWEEN_INFO = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 
 -- Hapus GUI lama jika script dijalankan ulang
-local existingGui = playerGui:FindFirstChild("AutoSellModernGui")
+local existingGui = playerGui:FindFirstChild("ProspectingModernGui")
 if existingGui then
 	existingGui:Destroy()
 end
@@ -31,14 +37,14 @@ end
 -- PEMBUATAN GUI MODERN
 --====================================================
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "AutoSellModernGui"
+screenGui.Name = "ProspectingModernGui"
 screenGui.ResetOnSpawn = false
 screenGui.Parent = playerGui
 
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
 mainFrame.Size = EXPANDED_SIZE
-mainFrame.Position = UDim2.new(0.5, -130, 0.4, -95)
+mainFrame.Position = UDim2.new(0.5, -138, 0.35, -119)
 mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 31)
 mainFrame.BorderSizePixel = 0
 mainFrame.ClipsDescendants = true
@@ -74,7 +80,6 @@ local titleCorner = Instance.new("UICorner")
 titleCorner.CornerRadius = UDim.new(0, 12)
 titleCorner.Parent = titleBar
 
--- Penutup sudut bawah header agar rata
 local titleBottomFix = Instance.new("Frame")
 titleBottomFix.Size = UDim2.new(1, 0, 0, 10)
 titleBottomFix.Position = UDim2.new(0, 0, 1, -10)
@@ -82,7 +87,6 @@ titleBottomFix.BackgroundColor3 = Color3.fromRGB(28, 32, 46)
 titleBottomFix.BorderSizePixel = 0
 titleBottomFix.Parent = titleBar
 
--- Garis aksen tipis di bawah header
 local headerLine = Instance.new("Frame")
 headerLine.Size = UDim2.new(1, 0, 0, 1)
 headerLine.Position = UDim2.new(0, 0, 1, 0)
@@ -91,7 +95,6 @@ headerLine.BackgroundTransparency = 0.45
 headerLine.BorderSizePixel = 0
 headerLine.Parent = titleBar
 
--- Status Dot di Header
 local statusDot = Instance.new("Frame")
 statusDot.Size = UDim2.new(0, 9, 0, 9)
 statusDot.Position = UDim2.new(0, 12, 0.5, -4.5)
@@ -107,14 +110,13 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -90, 1, 0)
 titleLabel.Position = UDim2.new(0, 28, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "Auto Sell  |  Prospecting"
+titleLabel.Text = "Prospecting  |  Hub"
 titleLabel.TextColor3 = Color3.fromRGB(240, 244, 255)
 titleLabel.Font = Enum.Font.GothamBold
 titleLabel.TextSize = 13
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 titleLabel.Parent = titleBar
 
--- Tombol Minimize (-)
 local minimizeButton = Instance.new("TextButton")
 minimizeButton.Size = UDim2.new(0, 24, 0, 24)
 minimizeButton.Position = UDim2.new(1, -58, 0.5, -12)
@@ -130,7 +132,6 @@ local minCorner = Instance.new("UICorner")
 minCorner.CornerRadius = UDim.new(0, 6)
 minCorner.Parent = minimizeButton
 
--- Tombol Close (X)
 local closeButton = Instance.new("TextButton")
 closeButton.Size = UDim2.new(0, 24, 0, 24)
 closeButton.Position = UDim2.new(1, -30, 0.5, -12)
@@ -154,15 +155,17 @@ contentFrame.Position = UDim2.new(0, 0, 0, 38)
 contentFrame.BackgroundTransparency = 1
 contentFrame.Parent = mainFrame
 
--- Tombol Toggle Auto Sell
+--====================================================
+-- BAGIAN 1: AUTO SELL
+--====================================================
 local toggleButton = Instance.new("TextButton")
-toggleButton.Size = UDim2.new(1, -28, 0, 42)
-toggleButton.Position = UDim2.new(0, 14, 0, 14)
+toggleButton.Size = UDim2.new(1, -28, 0, 38)
+toggleButton.Position = UDim2.new(0, 14, 0, 12)
 toggleButton.BackgroundColor3 = Color3.fromRGB(175, 55, 65)
 toggleButton.Text = "AUTO SELL: OFF"
 toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 toggleButton.Font = Enum.Font.GothamBold
-toggleButton.TextSize = 14
+toggleButton.TextSize = 13
 toggleButton.AutoButtonColor = false
 toggleButton.Parent = contentFrame
 
@@ -176,10 +179,9 @@ toggleStroke.Thickness = 1
 toggleStroke.Transparency = 0.85
 toggleStroke.Parent = toggleButton
 
--- Card Pengaturan Delay
 local delayCard = Instance.new("Frame")
-delayCard.Size = UDim2.new(1, -28, 0, 36)
-delayCard.Position = UDim2.new(0, 14, 0, 66)
+delayCard.Size = UDim2.new(1, -28, 0, 34)
+delayCard.Position = UDim2.new(0, 14, 0, 58)
 delayCard.BackgroundColor3 = Color3.fromRGB(28, 32, 46)
 delayCard.BorderSizePixel = 0
 delayCard.Parent = contentFrame
@@ -219,10 +221,44 @@ delayBoxStroke.Color = Color3.fromRGB(65, 75, 105)
 delayBoxStroke.Thickness = 1
 delayBoxStroke.Parent = delayBox
 
+--====================================================
+-- PEMISAH & BAGIAN 2: EQUIP LOADOUT
+--====================================================
+local divider = Instance.new("Frame")
+divider.Size = UDim2.new(1, -28, 0, 1)
+divider.Position = UDim2.new(0, 14, 0, 102)
+divider.BackgroundColor3 = Color3.fromRGB(65, 75, 110)
+divider.BackgroundTransparency = 0.5
+divider.BorderSizePixel = 0
+divider.Parent = contentFrame
+
+local loadoutTitle = Instance.new("TextLabel")
+loadoutTitle.Size = UDim2.new(1, -28, 0, 18)
+loadoutTitle.Position = UDim2.new(0, 14, 0, 108)
+loadoutTitle.BackgroundTransparency = 1
+loadoutTitle.Text = "Equip Loadout"
+loadoutTitle.TextColor3 = Color3.fromRGB(175, 185, 215)
+loadoutTitle.Font = Enum.Font.GothamBold
+loadoutTitle.TextSize = 11
+loadoutTitle.TextXAlignment = Enum.TextXAlignment.Left
+loadoutTitle.Parent = contentFrame
+
+local loadoutRow = Instance.new("Frame")
+loadoutRow.Size = UDim2.new(1, -28, 0, 32)
+loadoutRow.Position = UDim2.new(0, 14, 0, 130)
+loadoutRow.BackgroundTransparency = 1
+loadoutRow.Parent = contentFrame
+
+local rowLayout = Instance.new("UIListLayout")
+rowLayout.FillDirection = Enum.FillDirection.Horizontal
+rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+rowLayout.Padding = UDim.new(0, 6)
+rowLayout.Parent = loadoutRow
+
 -- Footer Status & Counter
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(0.62, -14, 0, 20)
-statusLabel.Position = UDim2.new(0, 14, 1, -30)
+statusLabel.Size = UDim2.new(0.64, -14, 0, 20)
+statusLabel.Position = UDim2.new(0, 14, 1, -28)
 statusLabel.BackgroundTransparency = 1
 statusLabel.Text = "Status: Idle"
 statusLabel.TextColor3 = Color3.fromRGB(145, 155, 180)
@@ -232,8 +268,8 @@ statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.Parent = contentFrame
 
 local countLabel = Instance.new("TextLabel")
-countLabel.Size = UDim2.new(0.38, -14, 0, 20)
-countLabel.Position = UDim2.new(0.62, 0, 1, -30)
+countLabel.Size = UDim2.new(0.36, -14, 0, 20)
+countLabel.Position = UDim2.new(0.64, 0, 1, -28)
 countLabel.BackgroundTransparency = 1
 countLabel.Text = "Sold: 0x"
 countLabel.TextColor3 = Color3.fromRGB(120, 190, 255)
@@ -243,7 +279,62 @@ countLabel.TextXAlignment = Enum.TextXAlignment.Right
 countLabel.Parent = contentFrame
 
 --====================================================
--- LOGIKA INPUT DELAY
+-- LOGIKA EQUIP LOADOUT
+--====================================================
+local loadoutButtons = {}
+
+local function updateLoadoutHighlight(selectedName)
+	activeLoadout = selectedName
+	for name, btn in pairs(loadoutButtons) do
+		local targetColor = (name == selectedName)
+			and Color3.fromRGB(65, 120, 230)
+			or Color3.fromRGB(36, 41, 60)
+		TweenService:Create(btn, TWEEN_INFO, { BackgroundColor3 = targetColor }):Play()
+	end
+end
+
+local btnWidth = (248 - (#LOADOUTS - 1) * 6) / #LOADOUTS
+for _, loadoutName in ipairs(LOADOUTS) do
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, btnWidth, 1, 0)
+	btn.BackgroundColor3 = Color3.fromRGB(36, 41, 60)
+	btn.Text = string.upper(loadoutName)
+	btn.TextColor3 = Color3.fromRGB(235, 240, 255)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.AutoButtonColor = false
+	btn.Parent = loadoutRow
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = btn
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(75, 90, 130)
+	stroke.Thickness = 1
+	stroke.Transparency = 0.4
+	stroke.Parent = btn
+
+	loadoutButtons[loadoutName] = btn
+
+	btn.MouseButton1Click:Connect(function()
+		statusLabel.Text = "Equipping: " .. loadoutName .. "..."
+		task.spawn(function()
+			local ok, err = pcall(function()
+				return equipLoadoutRemote:InvokeServer(loadoutName)
+			end)
+			if ok then
+				updateLoadoutHighlight(loadoutName)
+				statusLabel.Text = "Loadout: " .. loadoutName
+			else
+				statusLabel.Text = "Loadout Error: " .. tostring(err)
+			end
+		end)
+	end)
+end
+
+--====================================================
+-- LOGIKA INPUT DELAY & AUTO SELL
 --====================================================
 delayBox.Focused:Connect(function()
 	TweenService:Create(delayBoxStroke, TWEEN_INFO, { Color = Color3.fromRGB(95, 145, 255) }):Play()
@@ -260,9 +351,6 @@ delayBox.FocusLost:Connect(function()
 	end
 end)
 
---====================================================
--- LOGIKA AUTO SELL
---====================================================
 local function startAutoSell()
 	loopId += 1
 	local currentId = loopId
