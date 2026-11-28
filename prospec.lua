@@ -2,6 +2,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -16,6 +17,7 @@ local LOADOUTS = { "sizs", "sell", "map", "pury" }
 
 -- State
 local autoSellEnabled = false
+local antiAfkEnabled = true
 local isMinimized = false
 local sellDelay = 1
 local loopId = 0
@@ -23,7 +25,7 @@ local sellCount = 0
 local activeLoadout = nil
 local connections = {}
 
-local EXPANDED_SIZE = UDim2.new(0, 276, 0, 238)
+local EXPANDED_SIZE = UDim2.new(0, 276, 0, 276)
 local MINIMIZED_SIZE = UDim2.new(0, 276, 0, 38)
 local TWEEN_INFO = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 
@@ -44,7 +46,7 @@ screenGui.Parent = playerGui
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
 mainFrame.Size = EXPANDED_SIZE
-mainFrame.Position = UDim2.new(0.5, -138, 0.35, -119)
+mainFrame.Position = UDim2.new(0.5, -138, 0.35, -138)
 mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 31)
 mainFrame.BorderSizePixel = 0
 mainFrame.ClipsDescendants = true
@@ -156,10 +158,10 @@ contentFrame.BackgroundTransparency = 1
 contentFrame.Parent = mainFrame
 
 --====================================================
--- BAGIAN 1: AUTO SELL
+-- BAGIAN 1: AUTO SELL & ANTI AFK
 --====================================================
 local toggleButton = Instance.new("TextButton")
-toggleButton.Size = UDim2.new(1, -28, 0, 38)
+toggleButton.Size = UDim2.new(1, -28, 0, 36)
 toggleButton.Position = UDim2.new(0, 14, 0, 12)
 toggleButton.BackgroundColor3 = Color3.fromRGB(175, 55, 65)
 toggleButton.Text = "AUTO SELL: OFF"
@@ -181,7 +183,7 @@ toggleStroke.Parent = toggleButton
 
 local delayCard = Instance.new("Frame")
 delayCard.Size = UDim2.new(1, -28, 0, 34)
-delayCard.Position = UDim2.new(0, 14, 0, 58)
+delayCard.Position = UDim2.new(0, 14, 0, 54)
 delayCard.BackgroundColor3 = Color3.fromRGB(28, 32, 46)
 delayCard.BorderSizePixel = 0
 delayCard.Parent = contentFrame
@@ -221,12 +223,28 @@ delayBoxStroke.Color = Color3.fromRGB(65, 75, 105)
 delayBoxStroke.Thickness = 1
 delayBoxStroke.Parent = delayBox
 
+-- Tombol Anti-AFK
+local antiAfkButton = Instance.new("TextButton")
+antiAfkButton.Size = UDim2.new(1, -28, 0, 32)
+antiAfkButton.Position = UDim2.new(0, 14, 0, 94)
+antiAfkButton.BackgroundColor3 = Color3.fromRGB(45, 170, 95)
+antiAfkButton.Text = "ANTI-AFK: ON"
+antiAfkButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+antiAfkButton.Font = Enum.Font.GothamBold
+antiAfkButton.TextSize = 12
+antiAfkButton.AutoButtonColor = false
+antiAfkButton.Parent = contentFrame
+
+local antiAfkCorner = Instance.new("UICorner")
+antiAfkCorner.CornerRadius = UDim.new(0, 8)
+antiAfkCorner.Parent = antiAfkButton
+
 --====================================================
 -- PEMISAH & BAGIAN 2: EQUIP LOADOUT
 --====================================================
 local divider = Instance.new("Frame")
 divider.Size = UDim2.new(1, -28, 0, 1)
-divider.Position = UDim2.new(0, 14, 0, 102)
+divider.Position = UDim2.new(0, 14, 0, 134)
 divider.BackgroundColor3 = Color3.fromRGB(65, 75, 110)
 divider.BackgroundTransparency = 0.5
 divider.BorderSizePixel = 0
@@ -234,7 +252,7 @@ divider.Parent = contentFrame
 
 local loadoutTitle = Instance.new("TextLabel")
 loadoutTitle.Size = UDim2.new(1, -28, 0, 18)
-loadoutTitle.Position = UDim2.new(0, 14, 0, 108)
+loadoutTitle.Position = UDim2.new(0, 14, 0, 141)
 loadoutTitle.BackgroundTransparency = 1
 loadoutTitle.Text = "Equip Loadout"
 loadoutTitle.TextColor3 = Color3.fromRGB(175, 185, 215)
@@ -245,7 +263,7 @@ loadoutTitle.Parent = contentFrame
 
 local loadoutRow = Instance.new("Frame")
 loadoutRow.Size = UDim2.new(1, -28, 0, 32)
-loadoutRow.Position = UDim2.new(0, 14, 0, 130)
+loadoutRow.Position = UDim2.new(0, 14, 0, 163)
 loadoutRow.BackgroundTransparency = 1
 loadoutRow.Parent = contentFrame
 
@@ -258,9 +276,9 @@ rowLayout.Parent = loadoutRow
 -- Footer Status & Counter
 local statusLabel = Instance.new("TextLabel")
 statusLabel.Size = UDim2.new(0.64, -14, 0, 20)
-statusLabel.Position = UDim2.new(0, 14, 1, -28)
+statusLabel.Position = UDim2.new(0, 14, 1, -26)
 statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: Idle"
+statusLabel.Text = "Status: Idle (Anti-AFK ON)"
 statusLabel.TextColor3 = Color3.fromRGB(145, 155, 180)
 statusLabel.Font = Enum.Font.Gotham
 statusLabel.TextSize = 11
@@ -269,7 +287,7 @@ statusLabel.Parent = contentFrame
 
 local countLabel = Instance.new("TextLabel")
 countLabel.Size = UDim2.new(0.36, -14, 0, 20)
-countLabel.Position = UDim2.new(0.64, 0, 1, -28)
+countLabel.Position = UDim2.new(0.64, 0, 1, -26)
 countLabel.BackgroundTransparency = 1
 countLabel.Text = "Sold: 0x"
 countLabel.TextColor3 = Color3.fromRGB(120, 190, 255)
@@ -277,6 +295,35 @@ countLabel.Font = Enum.Font.GothamSemibold
 countLabel.TextSize = 11
 countLabel.TextXAlignment = Enum.TextXAlignment.Right
 countLabel.Parent = contentFrame
+
+--====================================================
+-- LOGIKA ANTI-AFK
+--====================================================
+table.insert(connections, player.Idled:Connect(function()
+	if not antiAfkEnabled then
+		return
+	end
+	local ok = pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end)
+	if ok then
+		statusLabel.Text = "Status: Anti-AFK mencegah kick!"
+	end
+end))
+
+antiAfkButton.MouseButton1Click:Connect(function()
+	antiAfkEnabled = not antiAfkEnabled
+	if antiAfkEnabled then
+		antiAfkButton.Text = "ANTI-AFK: ON"
+		TweenService:Create(antiAfkButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(45, 170, 95) }):Play()
+		statusLabel.Text = "Status: Anti-AFK ON"
+	else
+		antiAfkButton.Text = "ANTI-AFK: OFF"
+		TweenService:Create(antiAfkButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(95, 100, 120) }):Play()
+		statusLabel.Text = "Status: Anti-AFK OFF"
+	end
+end)
 
 --====================================================
 -- LOGIKA EQUIP LOADOUT
@@ -420,6 +467,7 @@ end)
 
 closeButton.MouseButton1Click:Connect(function()
 	autoSellEnabled = false
+	antiAfkEnabled = false
 	loopId += 1
 	for _, conn in ipairs(connections) do
 		if conn.Connected then
