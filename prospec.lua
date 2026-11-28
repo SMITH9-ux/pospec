@@ -398,32 +398,96 @@ delayBox.FocusLost:Connect(function()
 	end
 end)
 
+-- Pengaturan anti-macet
+local SELL_TIMEOUT = 5        -- detik: batas tunggu balasan server
+local WATCHDOG_INTERVAL = 3   -- detik: seberapa sering watchdog cek
+local STALL_MARGIN = 10       -- detik: toleransi tambahan sebelum loop dianggap macet
+local lastBeat = os.clock()
+local failStreak = 0
+
+-- Jual sekali dengan timeout, supaya InvokeServer yang menggantung tidak bikin loop berhenti
+local function sellOnce()
+	local finished, success, result = false, false, nil
+
+	local worker = task.spawn(function()
+		local ok, res = pcall(function()
+			return sellAllRemote:InvokeServer()
+		end)
+		success, result = ok, res
+		finished = true
+	end)
+
+	local startTime = os.clock()
+	while not finished and (os.clock() - startTime) < SELL_TIMEOUT do
+		task.wait(0.05)
+	end
+
+	if not finished then
+		pcall(task.cancel, worker)
+		return false, "timeout"
+	end
+
+	return success, result
+end
+
 local function startAutoSell()
-	loopId += 1
+	loopId += 1 -- loop lama otomatis berhenti
 	local currentId = loopId
+	lastBeat = os.clock()
 
 	task.spawn(function()
 		while autoSellEnabled and currentId == loopId do
-			local ok, err = pcall(function()
-				return table.pack(sellAllRemote:InvokeServer())
+			lastBeat = os.clock()
+
+			-- pcall luar: error apa pun (termasuk di UI) tidak boleh mematikan loop
+			local iterOk, iterErr = pcall(function()
+				local ok, err = sellOnce()
+
+				if not autoSellEnabled or currentId ~= loopId then
+					return
+				end
+
+				if ok then
+					failStreak = 0
+					sellCount += 1
+					statusLabel.Text = "Status: Berhasil jual!"
+					countLabel.Text = "Sold: " .. tostring(sellCount) .. "x"
+				else
+					failStreak += 1
+					statusLabel.Text = "Status: Gagal x" .. failStreak .. " (" .. tostring(err) .. ") - retry"
+				end
 			end)
 
-			if not autoSellEnabled or currentId ~= loopId then
-				break
+			if not iterOk then
+				failStreak += 1
+				warn("[AutoSell] loop error: " .. tostring(iterErr))
 			end
 
-			if ok then
-				sellCount += 1
-				statusLabel.Text = "Status: Berhasil jual!"
-				countLabel.Text = "Sold: " .. tostring(sellCount) .. "x"
-			else
-				statusLabel.Text = "Status: Error (" .. tostring(err) .. ")"
-			end
+			lastBeat = os.clock()
 
-			task.wait(sellDelay)
+			-- Kalau gagal berturut-turut, jeda sedikit lebih lama (maks 5 detik) lalu coba lagi
+			local waitTime = sellDelay
+			if failStreak > 0 then
+				waitTime = math.min(sellDelay + failStreak * 0.5, 5)
+			end
+			task.wait(waitTime)
 		end
 	end)
 end
+
+-- Watchdog: kalau loop berhenti berdetak terlalu lama, restart otomatis
+task.spawn(function()
+	while screenGui.Parent do
+		task.wait(WATCHDOG_INTERVAL)
+		if autoSellEnabled then
+			local limit = sellDelay + SELL_TIMEOUT + STALL_MARGIN
+			if (os.clock() - lastBeat) > limit then
+				statusLabel.Text = "Status: Macet terdeteksi, restart loop..."
+				startAutoSell()
+			end
+		end
+	end
+end)
 
 toggleButton.MouseButton1Click:Connect(function()
 	autoSellEnabled = not autoSellEnabled
