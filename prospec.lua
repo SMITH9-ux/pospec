@@ -4,7 +4,7 @@
 local AUTO_EXECUTE = true
 local AUTO_SELL_ON_REJOIN = true -- Auto Sell langsung ON otomatis setelah rejoin/teleport
 -- Isi salah satu (URL lebih diutamakan):
-local SCRIPT_URL = "https://raw.githubusercontent.com/SMITH9-ux/pospec/refs/heads/main/prospec.lua" -- contoh: "https://raw.githubusercontent.com/user/repo/main/Prospecting.lua"
+local SCRIPT_URL = "" -- contoh: "https://raw.githubusercontent.com/user/repo/main/Prospecting.lua"
 local SCRIPT_FILE = "Prospecting.lua" -- nama file di folder workspace executor (dipakai kalau SCRIPT_URL kosong)
 
 if not game:IsLoaded() then
@@ -57,21 +57,9 @@ local playerGui = player:WaitForChild("PlayerGui")
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local sellAllRemote = remotes:WaitForChild("Shop"):WaitForChild("SellAll")
 local equipLoadoutRemote = remotes:WaitForChild("Inventory"):WaitForChild("EquipLoadout")
-local inventoryFolder = remotes:WaitForChild("Inventory")
-local toggleLockRemote = inventoryFolder:WaitForChild("ToggleLock", 10) -- timeout 10 detik, GUI tetap muncul
-if not toggleLockRemote then
-	warn("[Prospecting Hub] Remote ToggleLock tidak ditemukan di Remotes.Inventory")
-end
 
 -- Daftar Loadout
 local LOADOUTS = { "sizs", "sell", "map", "pury" }
-
--- Item yang otomatis di-lock
-local LOCK_ITEMS = {
-	sunstone = true,
-	aetherium = true,
-}
-local LOCK_DEBUG = true -- print atribut item sekali ke console (untuk cek nama atribut lock/favorite)
 
 -- State
 local autoSellEnabled = false
@@ -81,20 +69,29 @@ local sellDelay = 1
 local loopId = 0
 local sellCount = 0
 local activeLoadout = nil
-local autoLockEnabled = false
-local lockLoopId = 0
-local lockCount = 0
-local lockEnv = (getgenv and getgenv()) or _G
-lockEnv.ProspectingLockedIds = lockEnv.ProspectingLockedIds or {}
-local lockedIds = lockEnv.ProspectingLockedIds -- DebugId item yang sudah ditangani (ToggleLock itu toggle, jangan dikirim 2x)
-local lockProcessing = {}
-local lockConns = {}
-local lastLockFire = 0
+local sharedEnv = (getgenv and getgenv()) or _G
 local connections = {}
 
-local EXPANDED_SIZE = UDim2.new(0, 276, 0, 336)
-local MINIMIZED_SIZE = UDim2.new(0, 276, 0, 38)
+local EXPANDED_SIZE = UDim2.new(0, 330, 0, 304)
+local MINIMIZED_SIZE = UDim2.new(0, 330, 0, 46)
 local TWEEN_INFO = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+
+-- Palet warna
+local THEME = {
+	Bg = Color3.fromRGB(14, 16, 25),
+	Bg2 = Color3.fromRGB(24, 20, 44),
+	Header = Color3.fromRGB(19, 21, 33),
+	Card = Color3.fromRGB(26, 29, 45),
+	Field = Color3.fromRGB(16, 18, 29),
+	Stroke = Color3.fromRGB(52, 58, 90),
+	Accent = Color3.fromRGB(99, 102, 241),
+	Accent2 = Color3.fromRGB(34, 211, 238),
+	On = Color3.fromRGB(52, 211, 153),
+	Off = Color3.fromRGB(58, 64, 92),
+	Text = Color3.fromRGB(236, 239, 255),
+	Muted = Color3.fromRGB(138, 147, 178),
+	Danger = Color3.fromRGB(239, 68, 68),
+}
 
 -- Hapus GUI lama jika script dijalankan ulang
 local existingGui = playerGui:FindFirstChild("ProspectingModernGui")
@@ -103,302 +100,455 @@ if existingGui then
 end
 
 --====================================================
--- PEMBUATAN GUI MODERN
+-- HELPER GUI
 --====================================================
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "ProspectingModernGui"
-screenGui.ResetOnSpawn = false
-screenGui.Parent = playerGui
+local function create(class, props)
+	local inst = Instance.new(class)
+	local parent = props.Parent
+	for key, value in pairs(props) do
+		if key ~= "Parent" then
+			inst[key] = value
+		end
+	end
+	inst.Parent = parent
+	return inst
+end
 
-local mainFrame = Instance.new("Frame")
-mainFrame.Name = "MainFrame"
-mainFrame.Size = EXPANDED_SIZE
-mainFrame.Position = UDim2.new(0.5, -138, 0.35, -138)
-mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 31)
-mainFrame.BorderSizePixel = 0
-mainFrame.ClipsDescendants = true
-mainFrame.Parent = screenGui
+local function round(inst, radius)
+	return create("UICorner", { CornerRadius = UDim.new(0, radius), Parent = inst })
+end
 
-local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 12)
-mainCorner.Parent = mainFrame
+local function stroke(inst, color, thickness, transparency)
+	return create("UIStroke", {
+		Color = color,
+		Thickness = thickness,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = inst,
+	})
+end
 
-local mainStroke = Instance.new("UIStroke")
-mainStroke.Color = Color3.fromRGB(72, 82, 118)
-mainStroke.Thickness = 1.5
-mainStroke.Transparency = 0.25
-mainStroke.Parent = mainFrame
+local function addHover(btn, normal, hover)
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, TWEEN_INFO, { BackgroundColor3 = hover }):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TWEEN_INFO, { BackgroundColor3 = normal }):Play()
+	end)
+end
 
-local mainGradient = Instance.new("UIGradient")
-mainGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 31, 45)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 18, 26)),
+-- Kartu fitur dengan judul + deskripsi
+local function makeCard(parent, y, height, title, desc)
+	local card = create("Frame", {
+		Size = UDim2.new(1, 0, 0, height),
+		Position = UDim2.new(0, 0, 0, y),
+		BackgroundColor3 = THEME.Card,
+		BorderSizePixel = 0,
+		Parent = parent,
+	})
+	round(card, 10)
+	stroke(card, THEME.Stroke, 1, 0.5)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, -100, 0, 18),
+		Position = UDim2.new(0, 14, 0, 10),
+		BackgroundTransparency = 1,
+		Text = title,
+		TextColor3 = THEME.Text,
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = card,
+	})
+	create("TextLabel", {
+		Size = UDim2.new(1, -100, 0, 16),
+		Position = UDim2.new(0, 14, 0, 30),
+		BackgroundTransparency = 1,
+		Text = desc,
+		TextColor3 = THEME.Muted,
+		Font = Enum.Font.Gotham,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = card,
+	})
+	return card
+end
+
+-- Switch geser (return: tombol, fungsi set(state))
+local function makeSwitch(parent)
+	local btn = create("TextButton", {
+		Size = UDim2.new(0, 46, 0, 24),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -14, 0.5, 0),
+		BackgroundColor3 = THEME.Off,
+		Text = "",
+		AutoButtonColor = false,
+		Parent = parent,
+	})
+	round(btn, 12)
+
+	local knob = create("Frame", {
+		Size = UDim2.new(0, 18, 0, 18),
+		Position = UDim2.new(0, 3, 0.5, -9),
+		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+		BorderSizePixel = 0,
+		Parent = btn,
+	})
+	round(knob, 9)
+
+	local function set(state)
+		TweenService:Create(btn, TWEEN_INFO, { BackgroundColor3 = state and THEME.On or THEME.Off }):Play()
+		TweenService:Create(knob, TWEEN_INFO, {
+			Position = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9),
+		}):Play()
+	end
+
+	return btn, set
+end
+
+--====================================================
+-- WINDOW UTAMA
+--====================================================
+local screenGui = create("ScreenGui", {
+	Name = "ProspectingModernGui",
+	ResetOnSpawn = false,
+	Parent = playerGui,
 })
-mainGradient.Rotation = 135
-mainGradient.Parent = mainFrame
 
--- Header / Title Bar
-local titleBar = Instance.new("Frame")
-titleBar.Name = "TitleBar"
-titleBar.Size = UDim2.new(1, 0, 0, 38)
-titleBar.BackgroundColor3 = Color3.fromRGB(28, 32, 46)
-titleBar.BorderSizePixel = 0
-titleBar.Parent = mainFrame
+local mainFrame = create("Frame", {
+	Name = "MainFrame",
+	Size = EXPANDED_SIZE,
+	Position = UDim2.new(0.5, -165, 0.4, -152),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BorderSizePixel = 0,
+	ClipsDescendants = true,
+	Parent = screenGui,
+})
+round(mainFrame, 14)
+create("UIGradient", {
+	Color = ColorSequence.new(THEME.Bg2, THEME.Bg),
+	Rotation = 125,
+	Parent = mainFrame,
+})
+local mainStroke = stroke(mainFrame, Color3.fromRGB(255, 255, 255), 1.5, 0.15)
+create("UIGradient", {
+	Color = ColorSequence.new(THEME.Accent, THEME.Accent2),
+	Rotation = 45,
+	Parent = mainStroke,
+})
 
-local titleCorner = Instance.new("UICorner")
-titleCorner.CornerRadius = UDim.new(0, 12)
-titleCorner.Parent = titleBar
+-- Header
+local titleBar = create("Frame", {
+	Name = "TitleBar",
+	Size = UDim2.new(1, 0, 0, 46),
+	BackgroundColor3 = THEME.Header,
+	BorderSizePixel = 0,
+	Parent = mainFrame,
+})
+round(titleBar, 14)
+create("Frame", {
+	Size = UDim2.new(1, 0, 0, 14),
+	Position = UDim2.new(0, 0, 1, -14),
+	BackgroundColor3 = THEME.Header,
+	BorderSizePixel = 0,
+	Parent = titleBar,
+})
 
-local titleBottomFix = Instance.new("Frame")
-titleBottomFix.Size = UDim2.new(1, 0, 0, 10)
-titleBottomFix.Position = UDim2.new(0, 0, 1, -10)
-titleBottomFix.BackgroundColor3 = Color3.fromRGB(28, 32, 46)
-titleBottomFix.BorderSizePixel = 0
-titleBottomFix.Parent = titleBar
+-- Garis aksen animasi di bawah header
+local accentLine = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 2),
+	Position = UDim2.new(0, 0, 1, -2),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BorderSizePixel = 0,
+	Parent = titleBar,
+})
+local accentGradient = create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, THEME.Accent),
+		ColorSequenceKeypoint.new(0.5, THEME.Accent2),
+		ColorSequenceKeypoint.new(1, THEME.Accent),
+	}),
+	Offset = Vector2.new(-1, 0),
+	Parent = accentLine,
+})
+TweenService:Create(
+	accentGradient,
+	TweenInfo.new(2.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+	{ Offset = Vector2.new(1, 0) }
+):Play()
 
-local headerLine = Instance.new("Frame")
-headerLine.Size = UDim2.new(1, 0, 0, 1)
-headerLine.Position = UDim2.new(0, 0, 1, 0)
-headerLine.BackgroundColor3 = Color3.fromRGB(75, 110, 220)
-headerLine.BackgroundTransparency = 0.45
-headerLine.BorderSizePixel = 0
-headerLine.Parent = titleBar
+-- Logo
+local logo = create("Frame", {
+	Size = UDim2.new(0, 30, 0, 30),
+	Position = UDim2.new(0, 12, 0.5, -15),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BorderSizePixel = 0,
+	Parent = titleBar,
+})
+round(logo, 9)
+create("UIGradient", {
+	Color = ColorSequence.new(THEME.Accent, THEME.Accent2),
+	Rotation = 45,
+	Parent = logo,
+})
+create("TextLabel", {
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundTransparency = 1,
+	Text = "P",
+	TextColor3 = Color3.fromRGB(255, 255, 255),
+	Font = Enum.Font.GothamBlack,
+	TextSize = 17,
+	Parent = logo,
+})
 
-local statusDot = Instance.new("Frame")
-statusDot.Size = UDim2.new(0, 9, 0, 9)
-statusDot.Position = UDim2.new(0, 12, 0.5, -4.5)
-statusDot.BackgroundColor3 = Color3.fromRGB(220, 75, 75)
-statusDot.BorderSizePixel = 0
-statusDot.Parent = titleBar
+local titleLabel = create("TextLabel", {
+	Size = UDim2.new(1, -150, 0, 18),
+	Position = UDim2.new(0, 52, 0, 7),
+	BackgroundTransparency = 1,
+	Text = "Prospecting Hub",
+	TextColor3 = THEME.Text,
+	Font = Enum.Font.GothamBold,
+	TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = titleBar,
+})
+create("TextLabel", {
+	Size = UDim2.new(1, -150, 0, 14),
+	Position = UDim2.new(0, 52, 0, 24),
+	BackgroundTransparency = 1,
+	Text = "auto sell  -  anti-afk  -  loadout",
+	TextColor3 = THEME.Muted,
+	Font = Enum.Font.Gotham,
+	TextSize = 10,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = titleBar,
+})
 
-local dotCorner = Instance.new("UICorner")
-dotCorner.CornerRadius = UDim.new(1, 0)
-dotCorner.Parent = statusDot
+local statusDot = create("Frame", {
+	Size = UDim2.new(0, 8, 0, 8),
+	Position = UDim2.new(1, -86, 0.5, -4),
+	BackgroundColor3 = Color3.fromRGB(220, 75, 75),
+	BorderSizePixel = 0,
+	Parent = titleBar,
+})
+round(statusDot, 4)
 
-local titleLabel = Instance.new("TextLabel")
-titleLabel.Size = UDim2.new(1, -90, 1, 0)
-titleLabel.Position = UDim2.new(0, 28, 0, 0)
-titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "Prospecting  |  Hub"
-titleLabel.TextColor3 = Color3.fromRGB(240, 244, 255)
-titleLabel.Font = Enum.Font.GothamBold
-titleLabel.TextSize = 13
-titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-titleLabel.Parent = titleBar
+local minimizeButton = create("TextButton", {
+	Size = UDim2.new(0, 24, 0, 24),
+	Position = UDim2.new(1, -62, 0.5, -12),
+	BackgroundColor3 = Color3.fromRGB(38, 42, 64),
+	Text = "-",
+	TextColor3 = THEME.Text,
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	AutoButtonColor = false,
+	Parent = titleBar,
+})
+round(minimizeButton, 7)
+addHover(minimizeButton, Color3.fromRGB(38, 42, 64), Color3.fromRGB(58, 64, 96))
 
-local minimizeButton = Instance.new("TextButton")
-minimizeButton.Size = UDim2.new(0, 24, 0, 24)
-minimizeButton.Position = UDim2.new(1, -58, 0.5, -12)
-minimizeButton.BackgroundColor3 = Color3.fromRGB(48, 54, 76)
-minimizeButton.Text = "-"
-minimizeButton.TextColor3 = Color3.fromRGB(230, 235, 250)
-minimizeButton.Font = Enum.Font.GothamBold
-minimizeButton.TextSize = 15
-minimizeButton.AutoButtonColor = false
-minimizeButton.Parent = titleBar
+local closeButton = create("TextButton", {
+	Size = UDim2.new(0, 24, 0, 24),
+	Position = UDim2.new(1, -34, 0.5, -12),
+	BackgroundColor3 = Color3.fromRGB(38, 42, 64),
+	Text = "X",
+	TextColor3 = THEME.Text,
+	Font = Enum.Font.GothamBold,
+	TextSize = 11,
+	AutoButtonColor = false,
+	Parent = titleBar,
+})
+round(closeButton, 7)
+addHover(closeButton, Color3.fromRGB(38, 42, 64), THEME.Danger)
 
-local minCorner = Instance.new("UICorner")
-minCorner.CornerRadius = UDim.new(0, 6)
-minCorner.Parent = minimizeButton
-
-local closeButton = Instance.new("TextButton")
-closeButton.Size = UDim2.new(0, 24, 0, 24)
-closeButton.Position = UDim2.new(1, -30, 0.5, -12)
-closeButton.BackgroundColor3 = Color3.fromRGB(185, 60, 70)
-closeButton.Text = "X"
-closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-closeButton.Font = Enum.Font.GothamBold
-closeButton.TextSize = 12
-closeButton.AutoButtonColor = false
-closeButton.Parent = titleBar
-
-local closeCorner = Instance.new("UICorner")
-closeCorner.CornerRadius = UDim.new(0, 6)
-closeCorner.Parent = closeButton
-
--- Container Konten
-local contentFrame = Instance.new("Frame")
-contentFrame.Name = "ContentFrame"
-contentFrame.Size = UDim2.new(1, 0, 1, -38)
-contentFrame.Position = UDim2.new(0, 0, 0, 38)
-contentFrame.BackgroundTransparency = 1
-contentFrame.Parent = mainFrame
-
---====================================================
--- BAGIAN 1: AUTO SELL & ANTI AFK
---====================================================
-local toggleButton = Instance.new("TextButton")
-toggleButton.Size = UDim2.new(1, -28, 0, 36)
-toggleButton.Position = UDim2.new(0, 14, 0, 12)
-toggleButton.BackgroundColor3 = Color3.fromRGB(175, 55, 65)
-toggleButton.Text = "AUTO SELL: OFF"
-toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-toggleButton.Font = Enum.Font.GothamBold
-toggleButton.TextSize = 13
-toggleButton.AutoButtonColor = false
-toggleButton.Parent = contentFrame
-
-local toggleCorner = Instance.new("UICorner")
-toggleCorner.CornerRadius = UDim.new(0, 9)
-toggleCorner.Parent = toggleButton
-
-local toggleStroke = Instance.new("UIStroke")
-toggleStroke.Color = Color3.fromRGB(255, 255, 255)
-toggleStroke.Thickness = 1
-toggleStroke.Transparency = 0.85
-toggleStroke.Parent = toggleButton
-
-local delayCard = Instance.new("Frame")
-delayCard.Size = UDim2.new(1, -28, 0, 34)
-delayCard.Position = UDim2.new(0, 14, 0, 54)
-delayCard.BackgroundColor3 = Color3.fromRGB(28, 32, 46)
-delayCard.BorderSizePixel = 0
-delayCard.Parent = contentFrame
-
-local delayCardCorner = Instance.new("UICorner")
-delayCardCorner.CornerRadius = UDim.new(0, 8)
-delayCardCorner.Parent = delayCard
-
-local delayLabel = Instance.new("TextLabel")
-delayLabel.Size = UDim2.new(0, 120, 1, 0)
-delayLabel.Position = UDim2.new(0, 10, 0, 0)
-delayLabel.BackgroundTransparency = 1
-delayLabel.Text = "Delay (detik)"
-delayLabel.TextColor3 = Color3.fromRGB(190, 200, 225)
-delayLabel.Font = Enum.Font.GothamSemibold
-delayLabel.TextSize = 12
-delayLabel.TextXAlignment = Enum.TextXAlignment.Left
-delayLabel.Parent = delayCard
-
-local delayBox = Instance.new("TextBox")
-delayBox.Size = UDim2.new(0, 78, 0, 24)
-delayBox.Position = UDim2.new(1, -86, 0.5, -12)
-delayBox.BackgroundColor3 = Color3.fromRGB(18, 20, 30)
-delayBox.Text = tostring(sellDelay)
-delayBox.TextColor3 = Color3.fromRGB(240, 245, 255)
-delayBox.Font = Enum.Font.GothamBold
-delayBox.TextSize = 12
-delayBox.ClearTextOnFocus = false
-delayBox.Parent = delayCard
-
-local delayBoxCorner = Instance.new("UICorner")
-delayBoxCorner.CornerRadius = UDim.new(0, 6)
-delayBoxCorner.Parent = delayBox
-
-local delayBoxStroke = Instance.new("UIStroke")
-delayBoxStroke.Color = Color3.fromRGB(65, 75, 105)
-delayBoxStroke.Thickness = 1
-delayBoxStroke.Parent = delayBox
-
--- Tombol Anti-AFK
-local antiAfkButton = Instance.new("TextButton")
-antiAfkButton.Size = UDim2.new(1, -28, 0, 32)
-antiAfkButton.Position = UDim2.new(0, 14, 0, 94)
-antiAfkButton.BackgroundColor3 = Color3.fromRGB(45, 170, 95)
-antiAfkButton.Text = "ANTI-AFK: ON"
-antiAfkButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-antiAfkButton.Font = Enum.Font.GothamBold
-antiAfkButton.TextSize = 12
-antiAfkButton.AutoButtonColor = false
-antiAfkButton.Parent = contentFrame
-
-local antiAfkCorner = Instance.new("UICorner")
-antiAfkCorner.CornerRadius = UDim.new(0, 8)
-antiAfkCorner.Parent = antiAfkButton
+-- Container konten
+local contentFrame = create("Frame", {
+	Name = "ContentFrame",
+	Size = UDim2.new(1, 0, 1, -46),
+	Position = UDim2.new(0, 0, 0, 46),
+	BackgroundTransparency = 1,
+	Parent = mainFrame,
+})
 
 --====================================================
--- PEMISAH & BAGIAN 2: EQUIP LOADOUT
+-- TAB BAR
 --====================================================
-local divider = Instance.new("Frame")
-divider.Size = UDim2.new(1, -28, 0, 1)
-divider.Position = UDim2.new(0, 14, 0, 134)
-divider.BackgroundColor3 = Color3.fromRGB(65, 75, 110)
-divider.BackgroundTransparency = 0.5
-divider.BorderSizePixel = 0
-divider.Parent = contentFrame
+local tabBar = create("Frame", {
+	Size = UDim2.new(1, -24, 0, 30),
+	Position = UDim2.new(0, 12, 0, 6),
+	BackgroundColor3 = THEME.Header,
+	BorderSizePixel = 0,
+	Parent = contentFrame,
+})
+round(tabBar, 10)
+stroke(tabBar, THEME.Stroke, 1, 0.6)
+create("UIPadding", {
+	PaddingLeft = UDim.new(0, 3),
+	PaddingRight = UDim.new(0, 3),
+	PaddingTop = UDim.new(0, 3),
+	PaddingBottom = UDim.new(0, 3),
+	Parent = tabBar,
+})
+create("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal,
+	Padding = UDim.new(0, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+	Parent = tabBar,
+})
 
-local loadoutTitle = Instance.new("TextLabel")
-loadoutTitle.Size = UDim2.new(1, -28, 0, 18)
-loadoutTitle.Position = UDim2.new(0, 14, 0, 141)
-loadoutTitle.BackgroundTransparency = 1
-loadoutTitle.Text = "Equip Loadout"
-loadoutTitle.TextColor3 = Color3.fromRGB(175, 185, 215)
-loadoutTitle.Font = Enum.Font.GothamBold
-loadoutTitle.TextSize = 11
-loadoutTitle.TextXAlignment = Enum.TextXAlignment.Left
-loadoutTitle.Parent = contentFrame
+local TAB_NAMES = { "FARM", "LOADOUT" }
+local tabButtons = {}
+local tabPages = {}
 
-local loadoutRow = Instance.new("Frame")
-loadoutRow.Size = UDim2.new(1, -28, 0, 32)
-loadoutRow.Position = UDim2.new(0, 14, 0, 163)
-loadoutRow.BackgroundTransparency = 1
-loadoutRow.Parent = contentFrame
+local function selectTab(name)
+	for tabName, page in pairs(tabPages) do
+		page.Visible = (tabName == name)
+	end
+	for tabName, btn in pairs(tabButtons) do
+		local active = tabName == name
+		TweenService:Create(btn, TWEEN_INFO, {
+			BackgroundTransparency = active and 0 or 1,
+			TextColor3 = active and Color3.fromRGB(255, 255, 255) or THEME.Muted,
+		}):Play()
+	end
+end
 
-local rowLayout = Instance.new("UIListLayout")
-rowLayout.FillDirection = Enum.FillDirection.Horizontal
-rowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-rowLayout.Padding = UDim.new(0, 6)
-rowLayout.Parent = loadoutRow
+for index, tabName in ipairs(TAB_NAMES) do
+	local tabBtn = create("TextButton", {
+		Size = UDim2.new(1 / #TAB_NAMES, -4, 1, 0),
+		BackgroundColor3 = THEME.Accent,
+		BackgroundTransparency = 1,
+		Text = tabName,
+		TextColor3 = THEME.Muted,
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		AutoButtonColor = false,
+		LayoutOrder = index,
+		Parent = tabBar,
+	})
+	round(tabBtn, 8)
+	tabButtons[tabName] = tabBtn
+
+	tabPages[tabName] = create("Frame", {
+		Size = UDim2.new(1, -24, 0, 180),
+		Position = UDim2.new(0, 12, 0, 44),
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = contentFrame,
+	})
+
+	tabBtn.MouseButton1Click:Connect(function()
+		selectTab(tabName)
+	end)
+end
 
 --====================================================
--- PEMISAH & BAGIAN 3: AUTO LOCK (Sunstone & Aetherium)
+-- TAB 1: FARM (Auto Sell, Delay, Anti-AFK)
 --====================================================
-local divider2 = Instance.new("Frame")
-divider2.Size = UDim2.new(1, -28, 0, 1)
-divider2.Position = UDim2.new(0, 14, 0, 203)
-divider2.BackgroundColor3 = Color3.fromRGB(65, 75, 110)
-divider2.BackgroundTransparency = 0.5
-divider2.BorderSizePixel = 0
-divider2.Parent = contentFrame
+local farmPage = tabPages["FARM"]
 
-local lockTitle = Instance.new("TextLabel")
-lockTitle.Size = UDim2.new(1, -28, 0, 18)
-lockTitle.Position = UDim2.new(0, 14, 0, 210)
-lockTitle.BackgroundTransparency = 1
-lockTitle.Text = "Auto Lock  (Sunstone, Aetherium)"
-lockTitle.TextColor3 = Color3.fromRGB(175, 185, 215)
-lockTitle.Font = Enum.Font.GothamBold
-lockTitle.TextSize = 11
-lockTitle.TextXAlignment = Enum.TextXAlignment.Left
-lockTitle.Parent = contentFrame
+local sellCard = makeCard(farmPage, 0, 56, "Auto Sell", "Jual semua item secara otomatis")
+local toggleButton, setSellSwitch = makeSwitch(sellCard)
 
-local lockButton = Instance.new("TextButton")
-lockButton.Size = UDim2.new(1, -28, 0, 32)
-lockButton.Position = UDim2.new(0, 14, 0, 232)
-lockButton.BackgroundColor3 = Color3.fromRGB(95, 100, 120)
-lockButton.Text = "AUTO LOCK: OFF"
-lockButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-lockButton.Font = Enum.Font.GothamBold
-lockButton.TextSize = 12
-lockButton.AutoButtonColor = false
-lockButton.Parent = contentFrame
+local delayCard = makeCard(farmPage, 62, 56, "Delay Jual", "Jeda antar penjualan (detik)")
+local delayBox = create("TextBox", {
+	Size = UDim2.new(0, 70, 0, 28),
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -14, 0.5, 0),
+	BackgroundColor3 = THEME.Field,
+	Text = tostring(sellDelay),
+	TextColor3 = THEME.Text,
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	ClearTextOnFocus = false,
+	Parent = delayCard,
+})
+round(delayBox, 8)
+local delayBoxStroke = stroke(delayBox, Color3.fromRGB(65, 75, 105), 1, 0)
 
-local lockCorner = Instance.new("UICorner")
-lockCorner.CornerRadius = UDim.new(0, 8)
-lockCorner.Parent = lockButton
+local afkCard = makeCard(farmPage, 124, 56, "Anti-AFK", "Cegah kick karena idle")
+local antiAfkButton, setAntiAfkSwitch = makeSwitch(afkCard)
+setAntiAfkSwitch(antiAfkEnabled)
 
--- Footer Status & Counter
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(0.64, -14, 0, 20)
-statusLabel.Position = UDim2.new(0, 14, 1, -26)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: Idle (Anti-AFK ON)"
-statusLabel.TextColor3 = Color3.fromRGB(145, 155, 180)
-statusLabel.Font = Enum.Font.Gotham
-statusLabel.TextSize = 11
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.Parent = contentFrame
+--====================================================
+-- TAB 2: LOADOUT
+--====================================================
+local loadoutPage = tabPages["LOADOUT"]
 
-local countLabel = Instance.new("TextLabel")
-countLabel.Size = UDim2.new(0.36, -14, 0, 20)
-countLabel.Position = UDim2.new(0.64, 0, 1, -26)
-countLabel.BackgroundTransparency = 1
-countLabel.Text = "Sold: 0x"
-countLabel.TextColor3 = Color3.fromRGB(120, 190, 255)
-countLabel.Font = Enum.Font.GothamSemibold
-countLabel.TextSize = 11
-countLabel.TextXAlignment = Enum.TextXAlignment.Right
-countLabel.Parent = contentFrame
+create("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 16),
+	BackgroundTransparency = 1,
+	Text = "PILIH LOADOUT",
+	TextColor3 = THEME.Muted,
+	Font = Enum.Font.GothamBold,
+	TextSize = 10,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = loadoutPage,
+})
+
+local loadoutRow = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 112),
+	Position = UDim2.new(0, 0, 0, 22),
+	BackgroundTransparency = 1,
+	Parent = loadoutPage,
+})
+create("UIGridLayout", {
+	CellSize = UDim2.new(0.5, -4, 0, 52),
+	CellPadding = UDim2.new(0, 8, 0, 8),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+	Parent = loadoutRow,
+})
+
+local loadoutActiveLabel = create("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 20),
+	Position = UDim2.new(0, 0, 0, 148),
+	BackgroundTransparency = 1,
+	Text = "Aktif: -",
+	TextColor3 = THEME.Accent2,
+	Font = Enum.Font.GothamSemibold,
+	TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = loadoutPage,
+})
+
+--====================================================
+-- FOOTER: STATUS & COUNTER
+--====================================================
+create("Frame", {
+	Size = UDim2.new(1, -24, 0, 1),
+	Position = UDim2.new(0, 12, 1, -34),
+	BackgroundColor3 = THEME.Stroke,
+	BackgroundTransparency = 0.5,
+	BorderSizePixel = 0,
+	Parent = contentFrame,
+})
+
+local statusLabel = create("TextLabel", {
+	Size = UDim2.new(0.66, -14, 0, 30),
+	Position = UDim2.new(0, 14, 1, -32),
+	BackgroundTransparency = 1,
+	Text = "Status: Idle (Anti-AFK ON)",
+	TextColor3 = THEME.Muted,
+	Font = Enum.Font.Gotham,
+	TextSize = 11,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Parent = contentFrame,
+})
+
+local countLabel = create("TextLabel", {
+	Size = UDim2.new(0.34, -14, 0, 30),
+	Position = UDim2.new(0.66, 0, 1, -32),
+	BackgroundTransparency = 1,
+	Text = "Sold: 0x",
+	TextColor3 = THEME.Accent2,
+	Font = Enum.Font.GothamSemibold,
+	TextSize = 11,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	Parent = contentFrame,
+})
+
+selectTab("FARM")
 
 --====================================================
 -- LOGIKA ANTI-AFK
@@ -418,15 +568,8 @@ end))
 
 antiAfkButton.MouseButton1Click:Connect(function()
 	antiAfkEnabled = not antiAfkEnabled
-	if antiAfkEnabled then
-		antiAfkButton.Text = "ANTI-AFK: ON"
-		TweenService:Create(antiAfkButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(45, 170, 95) }):Play()
-		statusLabel.Text = "Status: Anti-AFK ON"
-	else
-		antiAfkButton.Text = "ANTI-AFK: OFF"
-		TweenService:Create(antiAfkButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(95, 100, 120) }):Play()
-		statusLabel.Text = "Status: Anti-AFK OFF"
-	end
+	setAntiAfkSwitch(antiAfkEnabled)
+	statusLabel.Text = antiAfkEnabled and "Status: Anti-AFK ON" or "Status: Anti-AFK OFF"
 end)
 
 --====================================================
@@ -437,34 +580,25 @@ local loadoutButtons = {}
 local function updateLoadoutHighlight(selectedName)
 	activeLoadout = selectedName
 	for name, btn in pairs(loadoutButtons) do
-		local targetColor = (name == selectedName)
-			and Color3.fromRGB(65, 120, 230)
-			or Color3.fromRGB(36, 41, 60)
+		local targetColor = (name == selectedName) and THEME.Accent or THEME.Card
 		TweenService:Create(btn, TWEEN_INFO, { BackgroundColor3 = targetColor }):Play()
 	end
+	loadoutActiveLabel.Text = "Aktif: " .. string.upper(selectedName)
 end
 
-local btnWidth = (248 - (#LOADOUTS - 1) * 6) / #LOADOUTS
-for _, loadoutName in ipairs(LOADOUTS) do
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(0, btnWidth, 1, 0)
-	btn.BackgroundColor3 = Color3.fromRGB(36, 41, 60)
-	btn.Text = string.upper(loadoutName)
-	btn.TextColor3 = Color3.fromRGB(235, 240, 255)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 11
-	btn.AutoButtonColor = false
-	btn.Parent = loadoutRow
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 7)
-	corner.Parent = btn
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(75, 90, 130)
-	stroke.Thickness = 1
-	stroke.Transparency = 0.4
-	stroke.Parent = btn
+for index, loadoutName in ipairs(LOADOUTS) do
+	local btn = create("TextButton", {
+		BackgroundColor3 = THEME.Card,
+		Text = string.upper(loadoutName),
+		TextColor3 = THEME.Text,
+		Font = Enum.Font.GothamBold,
+		TextSize = 14,
+		AutoButtonColor = false,
+		LayoutOrder = index,
+		Parent = loadoutRow,
+	})
+	round(btn, 10)
+	stroke(btn, THEME.Stroke, 1, 0.4)
 
 	loadoutButtons[loadoutName] = btn
 
@@ -533,15 +667,13 @@ local function setAutoSell(state)
 	autoSellEnabled = state
 
 	if autoSellEnabled then
-		toggleButton.Text = "AUTO SELL: ON"
-		TweenService:Create(toggleButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(45, 170, 95) }):Play()
+		setSellSwitch(true)
 		TweenService:Create(statusDot, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(70, 235, 130) }):Play()
 		statusLabel.Text = "Status: Berjalan..."
 		startAutoSell()
 	else
 		loopId += 1
-		toggleButton.Text = "AUTO SELL: OFF"
-		TweenService:Create(toggleButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(175, 55, 65) }):Play()
+		setSellSwitch(false)
 		TweenService:Create(statusDot, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(220, 75, 75) }):Play()
 		statusLabel.Text = "Status: Idle"
 	end
@@ -552,8 +684,8 @@ toggleButton.MouseButton1Click:Connect(function()
 end)
 
 -- Otomatis nyalakan Auto Sell kalau script berjalan setelah rejoin/teleport
-if AUTO_SELL_ON_REJOIN and lockEnv.ProspectingRejoined then
-	lockEnv.ProspectingRejoined = nil -- hanya dipakai sekali
+if AUTO_SELL_ON_REJOIN and sharedEnv.ProspectingRejoined then
+	sharedEnv.ProspectingRejoined = nil -- hanya dipakai sekali
 	task.spawn(function()
 		if not player.Character then
 			player.CharacterAdded:Wait()
@@ -564,210 +696,6 @@ if AUTO_SELL_ON_REJOIN and lockEnv.ProspectingRejoined then
 		end
 	end)
 end
-
---====================================================
--- LOGIKA AUTO LOCK
---====================================================
-local function isTarget(obj)
-	local ok, name = pcall(function()
-		return obj.Name
-	end)
-	return ok and type(name) == "string" and LOCK_ITEMS[string.lower(name)] == true
-end
-
-local function collectLockTargets()
-	local found = {}
-
-	-- Item yang berada di nil (cara yang sama seperti script GetNil)
-	if getnilinstances then
-		local ok, list = pcall(getnilinstances)
-		if ok and type(list) == "table" then
-			for _, obj in pairs(list) do
-				if isTarget(obj) then
-					table.insert(found, obj)
-				end
-			end
-		end
-	end
-
-	-- Cadangan: Backpack dan Character
-	for _, container in ipairs({ player:FindFirstChild("Backpack"), player.Character }) do
-		if container then
-			for _, obj in ipairs(container:GetDescendants()) do
-				if isTarget(obj) then
-					table.insert(found, obj)
-				end
-			end
-		end
-	end
-
-	return found
-end
-
-local function disconnectLockConns()
-	for _, conn in ipairs(lockConns) do
-		if conn.Connected then
-			conn:Disconnect()
-		end
-	end
-	table.clear(lockConns)
-end
-
-local function getDebugIdSafe(obj)
-	local ok, id = pcall(function()
-		return obj:GetDebugId()
-	end)
-	if ok then
-		return id
-	end
-end
-
--- Deteksi item yang SUDAH terkunci/favorite lewat atribut atau BoolValue
-local function isAlreadyLocked(obj)
-	local locked = false
-	pcall(function()
-		for name, value in pairs(obj:GetAttributes()) do
-			local n = string.lower(name)
-			if (n:find("lock") or n:find("fav")) and not n:find("unlock") and value == true then
-				locked = true
-			end
-		end
-		for _, child in ipairs(obj:GetChildren()) do
-			if child:IsA("BoolValue") then
-				local n = string.lower(child.Name)
-				if (n:find("lock") or n:find("fav")) and not n:find("unlock") and child.Value == true then
-					locked = true
-				end
-			end
-		end
-	end)
-	return locked
-end
-
-local function debugItem(obj)
-	if not LOCK_DEBUG then
-		return
-	end
-	local parts = {}
-	pcall(function()
-		for k, v in pairs(obj:GetAttributes()) do
-			table.insert(parts, tostring(k) .. "=" .. tostring(v))
-		end
-	end)
-	print("[AutoLock] " .. obj.Name .. " | atribut: " .. (#parts > 0 and table.concat(parts, ", ") or "(tidak ada)"))
-end
-
-local function fireLock(obj)
-	if not toggleLockRemote then
-		return false, "remote ToggleLock tidak ada"
-	end
-
-	-- jeda minimal antar pengiriman supaya tidak spam
-	local wait = 0.4 - (os.clock() - lastLockFire)
-	if wait > 0 then
-		task.wait(wait)
-	end
-	lastLockFire = os.clock()
-
-	return pcall(function()
-		if toggleLockRemote:IsA("RemoteFunction") then
-			toggleLockRemote:InvokeServer(obj)
-		else
-			toggleLockRemote:FireServer(obj)
-		end
-	end)
-end
-
--- Tangani satu item: hanya sekali per item, lewati kalau sudah terkunci
-local function processItem(obj)
-	if not autoLockEnabled or not isTarget(obj) then
-		return
-	end
-
-	local id = getDebugIdSafe(obj)
-	if not id or lockedIds[id] or lockProcessing[id] then
-		return
-	end
-	lockProcessing[id] = true
-
-	task.wait(0.6) -- tunggu atribut item selesai direplikasi
-	if autoLockEnabled then
-		debugItem(obj)
-		if isAlreadyLocked(obj) then
-			lockedIds[id] = true
-			statusLabel.Text = obj.Name .. " sudah terkunci, dilewati"
-		else
-			local ok, err = fireLock(obj)
-			if ok then
-				lockedIds[id] = true
-				lockCount += 1
-				statusLabel.Text = "Locked: " .. obj.Name .. " (total " .. lockCount .. ")"
-			else
-				statusLabel.Text = "Lock error: " .. tostring(err)
-			end
-		end
-	end
-
-	lockProcessing[id] = nil
-end
-
-local function bindBackpack(backpack)
-	table.insert(lockConns, backpack.DescendantAdded:Connect(function(obj)
-		task.spawn(processItem, obj)
-	end))
-end
-
-local function startAutoLock()
-	disconnectLockConns()
-	lockLoopId += 1
-	local currentId = lockLoopId
-
-	-- Deteksi item baru yang masuk ke Backpack (tanpa polling)
-	local backpack = player:FindFirstChild("Backpack")
-	if backpack then
-		bindBackpack(backpack)
-	end
-	table.insert(lockConns, player.ChildAdded:Connect(function(child)
-		if child.Name == "Backpack" and autoLockEnabled then
-			bindBackpack(child)
-		end
-	end))
-
-	-- Scan sekali untuk item yang sudah ada
-	task.spawn(function()
-		local ok, targets = pcall(collectLockTargets)
-		if not ok then
-			statusLabel.Text = "Lock error: " .. tostring(targets)
-			return
-		end
-		for _, obj in ipairs(targets) do
-			if not autoLockEnabled or currentId ~= lockLoopId then
-				return
-			end
-			processItem(obj)
-		end
-		if autoLockEnabled and currentId == lockLoopId then
-			statusLabel.Text = "Auto Lock aktif (" .. #targets .. " item dipindai)"
-		end
-	end)
-end
-
-lockButton.MouseButton1Click:Connect(function()
-	autoLockEnabled = not autoLockEnabled
-
-	if autoLockEnabled then
-		lockButton.Text = "AUTO LOCK: ON"
-		TweenService:Create(lockButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(65, 120, 230) }):Play()
-		statusLabel.Text = "Auto Lock: scanning..."
-		startAutoLock()
-	else
-		lockLoopId += 1
-		disconnectLockConns()
-		lockButton.Text = "AUTO LOCK: OFF"
-		TweenService:Create(lockButton, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(95, 100, 120) }):Play()
-		statusLabel.Text = "Auto Lock OFF"
-	end
-end)
 
 --====================================================
 -- MINIMIZE & CLOSE
@@ -794,10 +722,7 @@ end)
 closeButton.MouseButton1Click:Connect(function()
 	autoSellEnabled = false
 	antiAfkEnabled = false
-	autoLockEnabled = false
 	loopId += 1
-	lockLoopId += 1
-	disconnectLockConns()
 	for _, conn in ipairs(connections) do
 		if conn.Connected then
 			conn:Disconnect()
