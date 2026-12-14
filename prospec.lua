@@ -4,8 +4,8 @@
 local AUTO_EXECUTE = true
 local AUTO_SELL_ON_REJOIN = true -- Auto Sell langsung ON otomatis setelah rejoin/teleport
 -- Isi salah satu (URL lebih diutamakan):
-local SCRIPT_URL = "" -- contoh: "https://raw.githubusercontent.com/user/repo/main/Prospecting.lua"
-local SCRIPT_FILE = "Prospecting.lua" -- nama file di folder workspace executor (dipakai kalau SCRIPT_URL kosong)
+local SCRIPT_URL = "https://raw.githubusercontent.com/SMITH9-ux/pospec/refs/heads/main/prospec.lua" -- contoh: "https://raw.githubusercontent.com/user/repo/main/Prospecting.lua"
+local SCRIPT_FILE = "" -- nama file di folder workspace executor (dipakai kalau SCRIPT_URL kosong)
 
 if not game:IsLoaded() then
 	game.Loaded:Wait()
