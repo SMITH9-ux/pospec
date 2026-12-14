@@ -1,3 +1,49 @@
+--====================================================
+-- AUTO EXECUTE SETELAH REJOIN / TELEPORT
+--====================================================
+local AUTO_EXECUTE = true
+local AUTO_SELL_ON_REJOIN = true -- Auto Sell langsung ON otomatis setelah rejoin/teleport
+-- Isi salah satu (URL lebih diutamakan):
+local SCRIPT_URL = "" -- contoh: "https://raw.githubusercontent.com/user/repo/main/Prospecting.lua"
+local SCRIPT_FILE = "Prospecting.lua" -- nama file di folder workspace executor (dipakai kalau SCRIPT_URL kosong)
+
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+do
+	local queueFn = queue_on_teleport
+		or queueonteleport
+		or (syn and syn.queue_on_teleport)
+		or (fluxus and fluxus.queue_on_teleport)
+	local env = (getgenv and getgenv()) or _G
+
+	-- Antrekan hanya sekali per server (queue habis terpakai tiap teleport, jadi harus dipasang lagi di server baru)
+	if AUTO_EXECUTE and queueFn and env.ProspectingQueuedJob ~= game.JobId then
+		local src
+		if SCRIPT_URL ~= "" then
+			src = string.format("loadstring(game:HttpGet(%q))()", SCRIPT_URL)
+		elseif isfile and isfile(SCRIPT_FILE) then
+			src = string.format("loadstring(readfile(%q))()", SCRIPT_FILE)
+		end
+
+		if src then
+			-- Penanda: eksekusi berikutnya berasal dari rejoin/teleport
+			src = "(getgenv and getgenv() or _G).ProspectingRejoined = true; " .. src
+			local ok, err = pcall(queueFn, src)
+			if ok then
+				env.ProspectingQueuedJob = game.JobId
+			else
+				warn("[Prospecting Hub] Gagal queue_on_teleport: " .. tostring(err))
+			end
+		else
+			warn("[Prospecting Hub] Auto execute tidak aktif: isi SCRIPT_URL atau simpan script sebagai '" .. SCRIPT_FILE .. "' di folder workspace executor")
+		end
+	elseif AUTO_EXECUTE and not queueFn then
+		warn("[Prospecting Hub] Executor tidak mendukung queue_on_teleport")
+	end
+end
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -483,8 +529,8 @@ local function startAutoSell()
 	end)
 end
 
-toggleButton.MouseButton1Click:Connect(function()
-	autoSellEnabled = not autoSellEnabled
+local function setAutoSell(state)
+	autoSellEnabled = state
 
 	if autoSellEnabled then
 		toggleButton.Text = "AUTO SELL: ON"
@@ -499,7 +545,25 @@ toggleButton.MouseButton1Click:Connect(function()
 		TweenService:Create(statusDot, TWEEN_INFO, { BackgroundColor3 = Color3.fromRGB(220, 75, 75) }):Play()
 		statusLabel.Text = "Status: Idle"
 	end
+end
+
+toggleButton.MouseButton1Click:Connect(function()
+	setAutoSell(not autoSellEnabled)
 end)
+
+-- Otomatis nyalakan Auto Sell kalau script berjalan setelah rejoin/teleport
+if AUTO_SELL_ON_REJOIN and lockEnv.ProspectingRejoined then
+	lockEnv.ProspectingRejoined = nil -- hanya dipakai sekali
+	task.spawn(function()
+		if not player.Character then
+			player.CharacterAdded:Wait()
+		end
+		task.wait(2) -- beri waktu game selesai memuat data pemain
+		if not autoSellEnabled then
+			setAutoSell(true)
+		end
+	end)
+end
 
 --====================================================
 -- LOGIKA AUTO LOCK
